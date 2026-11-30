@@ -159,7 +159,7 @@ function SeccionCopia() {
           restauras aquí.
         </p>
         {estado && (
-          <p className={copiaAtrasada(estado) ? 'mensaje-error' : ''}>
+          <p className={`estado-copia ${copiaAtrasada(estado) ? 'atrasada' : ''}`}>
             {textoEstadoCopia(estado)}
             {estado.ultima && ` (${new Date(estado.ultima).toLocaleDateString('es-BO')})`}
           </p>

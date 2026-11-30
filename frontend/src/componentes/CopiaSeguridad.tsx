@@ -95,33 +95,41 @@ export function textoEstadoCopia(estado: EstadoCopia): string {
   return estado.ultima ? `Última copia ${haceCuanto(estado.ultima)} · ${cambios}` : 'Todavía no hiciste ninguna copia'
 }
 
+/** Texto corto para la nota de inicio: "Última hace 2 días · 3 cambios". */
+function resumenCopia(estado: EstadoCopia): { titulo: string; detalle: string } {
+  const atrasada = copiaAtrasada(estado)
+  const cambios = estado.cambios === 1 ? '1 cambio sin copia' : `${estado.cambios} cambios sin copia`
+  if (!estado.ultima) {
+    return atrasada
+      ? { titulo: 'Haz una copia de seguridad', detalle: 'Todavía no hiciste ninguna' }
+      : { titulo: 'Tus gastos están solo aquí', detalle: 'Haz copias de seguridad seguido' }
+  }
+  const ultima = `Última ${haceCuanto(estado.ultima)}`
+  if (atrasada) return { titulo: 'Haz una copia de seguridad', detalle: `${ultima} · ${cambios}` }
+  if (estado.cambios === 0) return { titulo: 'Copia de seguridad al día', detalle: ultima }
+  return { titulo: 'Copia de seguridad', detalle: `${ultima} · ${cambios}` }
+}
+
 /** Nota al inicio (Registrar): recuerda hacer la copia de seguridad seguido. */
 export function RecordatorioCopia() {
   const estado = useEstadoCopia()
   const { hacer, ocupado, hoja } = useHacerCopia()
-  if (!estado) return null
+  if (!estado) return <div className="recordatorio-copia" aria-hidden /> // reserva el lugar
   const atrasada = copiaAtrasada(estado)
-
-  const boton = (
-    <button type="button" className="enlace" onClick={() => void hacer()} disabled={ocupado}>
-      {ocupado ? <LoaderCircle size={18} className="girando" aria-hidden /> : <CloudUpload size={18} aria-hidden />}
-      {ocupado ? 'Preparando…' : 'Hacer copia'}
-    </button>
-  )
+  const { titulo, detalle } = resumenCopia(estado)
 
   return (
     <>
       <section className={`recordatorio-copia ${atrasada ? 'atrasada' : ''}`} aria-label="Copia de seguridad">
         {atrasada ? <ShieldAlert size={22} aria-hidden /> : <ShieldCheck size={22} aria-hidden />}
         <div className="recordatorio-texto">
-          <strong>{atrasada ? 'Haz una copia de seguridad' : 'Tus gastos están solo en este celular'}</strong>
-          <span>
-            {atrasada && !estado.ultima
-              ? 'Si pierdes o cambias el celular, se pierden. Haz copias seguido.'
-              : textoEstadoCopia(estado)}
-          </span>
-          {boton}
+          <strong>{titulo}</strong>
+          <span>{detalle}</span>
         </div>
+        <button type="button" className="boton-copia" onClick={() => void hacer()} disabled={ocupado}>
+          {ocupado ? <LoaderCircle size={18} className="girando" aria-hidden /> : <CloudUpload size={18} aria-hidden />}
+          {ocupado ? 'Copiando' : 'Copiar'}
+        </button>
       </section>
       {hoja}
     </>

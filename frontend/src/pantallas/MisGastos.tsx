@@ -7,8 +7,8 @@ import { useCatalogos } from '../datos/catalogos'
 import { listarGastos, type GastoVista } from '../datos/gastos'
 import type { MedioPago, Moneda } from '../datos/tipos'
 import { mensajeDeError } from '../lib/errores'
-import { fechaCorta, hoyISO } from '../lib/fechas'
-import { aCentavos, deCentavos, etiquetaMedio, formatearMonto } from '../lib/formato'
+import { fechaConDia, hoyISO } from '../lib/fechas'
+import { aCentavos, cantidadGastos, deCentavos, etiquetaMedio, formatearMonto } from '../lib/formato'
 import { ir } from '../lib/ruta'
 import { BotonExcel } from './BotonExcel'
 import { aFiltroGastos, etiquetaPeriodo, rangoDelPeriodo, type FiltroPantalla, type Periodo } from './filtro'
@@ -56,16 +56,33 @@ export function MisGastos({ filtro, onFiltro }: Props) {
       </header>
 
       <section className="filtros" aria-label="Filtros">
-        <button
-          type="button"
-          className="boton-periodo"
-          aria-expanded={panelAbierto}
-          onClick={() => setPanelAbierto((a) => !a)}
-        >
-          <CalendarRange size={20} aria-hidden />
-          <span>{etiquetaPeriodo(filtro)}</span>
-          {panelAbierto ? <ChevronUp size={20} aria-hidden /> : <ChevronDown size={20} aria-hidden />}
-        </button>
+        <div className="filtros-fila">
+          <button
+            type="button"
+            className="boton-periodo"
+            aria-expanded={panelAbierto}
+            aria-label={`Período: ${etiquetaPeriodo(filtro)}`}
+            onClick={() => setPanelAbierto((a) => !a)}
+          >
+            <CalendarRange size={18} aria-hidden />
+            <span>{etiquetaPeriodo(filtro)}</span>
+            {panelAbierto ? <ChevronUp size={18} aria-hidden /> : <ChevronDown size={18} aria-hidden />}
+          </button>
+          <Selector
+            aria-label="Medio de pago"
+            value={filtro.medioPagoId}
+            onChange={(e) => onFiltro({ ...filtro, medioPagoId: e.target.value })}
+          >
+            <option value="">Todas las tarjetas</option>
+            {medios.map((m) => (
+              <option key={m.id} value={m.id}>
+                {etiquetaMedio(m.nombre, m.ultimos4)}
+                {m.activo ? '' : ' (inactiva)'}
+              </option>
+            ))}
+            <option value="otro">Otro</option>
+          </Selector>
+        </div>
         {panelAbierto && (
           <PanelPeriodo
             filtro={filtro}
@@ -75,21 +92,6 @@ export function MisGastos({ filtro, onFiltro }: Props) {
             }}
           />
         )}
-
-        <Selector
-          aria-label="Medio de pago"
-          value={filtro.medioPagoId}
-          onChange={(e) => onFiltro({ ...filtro, medioPagoId: e.target.value })}
-        >
-          <option value="">Todas las tarjetas</option>
-          {medios.map((m) => (
-            <option key={m.id} value={m.id}>
-              {etiquetaMedio(m.nombre, m.ultimos4)}
-              {m.activo ? '' : ' (inactiva)'}
-            </option>
-          ))}
-          <option value="otro">Otro</option>
-        </Selector>
 
         <Segmentado
           etiqueta="Tipo de gasto"
@@ -113,18 +115,37 @@ export function MisGastos({ filtro, onFiltro }: Props) {
           {gastos.length === 0 ? (
             <p className="tarjeta vacio">No hay gastos en este período.</p>
           ) : (
-            <ul className="tarjeta lista-gastos">
-              {gastos.map((g) => (
-                <li key={g.id}>
-                  <FilaGasto gasto={g} medio={g.medio_pago_id ? medioPorId.get(g.medio_pago_id) : undefined} simbolo={simbolo(g.moneda_codigo)} />
-                </li>
-              ))}
-            </ul>
+            porDia(gastos).map(([fecha, delDia]) => (
+              <section key={fecha} className="dia-gastos" aria-label={fechaConDia(fecha)}>
+                <h2 className="dia-titulo">
+                  <span>{fechaConDia(fecha)}</span>
+                  <span>{cantidadGastos(delDia.length)}</span>
+                </h2>
+                <ul className="tarjeta lista-gastos">
+                  {delDia.map((g) => (
+                    <li key={g.id}>
+                      <FilaGasto
+                        gasto={g}
+                        medio={g.medio_pago_id ? medioPorId.get(g.medio_pago_id) : undefined}
+                        simbolo={simbolo(g.moneda_codigo)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
           )}
         </>
       )}
     </main>
   )
+}
+
+/** Agrupa la lista (ya ordenada del más reciente al más antiguo) por día. */
+function porDia(gastos: GastoVista[]): [string, GastoVista[]][] {
+  const grupos = new Map<string, GastoVista[]>()
+  for (const g of gastos) grupos.set(g.fecha, [...(grupos.get(g.fecha) ?? []), g])
+  return [...grupos]
 }
 
 function FilaGasto({ gasto, medio, simbolo }: { gasto: GastoVista; medio?: MedioPago; simbolo: string }) {
@@ -134,9 +155,7 @@ function FilaGasto({ gasto, medio, simbolo }: { gasto: GastoVista; medio?: Medio
       <Miniatura key={gasto.actualizado_en} gasto={gasto} />
       <span className="gasto-texto">
         <span className={`gasto-nota ${gasto.nota ? '' : 'sin-nota'}`}>{gasto.nota || 'Sin nota'}</span>
-        <span className="gasto-detalle">
-          {fechaCorta(gasto.fecha)} · {nombreMedio}
-        </span>
+        <span className="gasto-detalle">{nombreMedio}</span>
       </span>
       <span className="gasto-lado">
         <span className="gasto-monto">
@@ -192,6 +211,7 @@ function Totales({ gastos, monedas }: { gastos: GastoVista[]; monedas: Moneda[] 
     <section className="tarjeta totales" aria-label="Totales del período">
       {columna('De oficina', oficina)}
       {columna('Personales', personal)}
+      {gastos.length > 0 && <p className="cantidad-gastos">{cantidadGastos(gastos.length)} en el período</p>}
     </section>
   )
 }

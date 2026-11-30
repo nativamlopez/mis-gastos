@@ -16,7 +16,9 @@ export function BarraInferior({ activa }: { activa: 'registrar' | 'gastos' }) {
           aria-current={activa === 'registrar' ? 'page' : undefined}
           onClick={navegar('#/')}
         >
-          <CirclePlus size={24} aria-hidden />
+          <span className="icono-pestana">
+            <CirclePlus size={24} aria-hidden />
+          </span>
           Registrar
         </a>
         <a
@@ -25,7 +27,9 @@ export function BarraInferior({ activa }: { activa: 'registrar' | 'gastos' }) {
           aria-current={activa === 'gastos' ? 'page' : undefined}
           onClick={navegar('#/gastos')}
         >
-          <ListChecks size={24} aria-hidden />
+          <span className="icono-pestana">
+            <ListChecks size={24} aria-hidden />
+          </span>
           Mis gastos
         </a>
       </nav>

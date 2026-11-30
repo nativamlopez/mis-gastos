@@ -172,8 +172,13 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
             disabled={procesandoFoto}
             onClick={() => camaraRef.current?.click()}
           >
-            <Camera size={28} aria-hidden />
-            {procesandoFoto ? 'Preparando la foto…' : 'Foto del comprobante (opcional)'}
+            <span className="icono-foto">
+              <Camera size={22} aria-hidden />
+            </span>
+            <span className="texto-foto">
+              {procesandoFoto ? 'Preparando la foto…' : 'Foto del comprobante'}
+              <small>Opcional · abre la cámara</small>
+            </span>
           </button>
         ) : (
           <FotoElegida
@@ -331,10 +336,13 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
         </div>
       </div>
 
-      <button type="submit" className="boton-principal" disabled={guardando}>
-        {guardando ? 'Guardando…' : textoBoton}
-      </button>
       {pie}
+      {/* Fijo abajo: se puede guardar sin bajar hasta el final del formulario. */}
+      <div className="barra-accion">
+        <button type="submit" className="boton-principal" disabled={guardando}>
+          {guardando ? 'Guardando…' : textoBoton}
+        </button>
+      </div>
     </form>
   )
 }
