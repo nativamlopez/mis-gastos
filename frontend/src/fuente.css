@@ -1,0 +1,9 @@
+/* Inter variable, solo el subconjunto latino (cubre todo el español: á é í ó ú ñ ü ¿ ¡ – · …).
+   Así la app queda más liviana para guardarse sin conexión. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+}

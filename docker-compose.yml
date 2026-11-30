@@ -1,0 +1,67 @@
+# Mis gastos: PostgreSQL + API (FastAPI) + web (nginx con la PWA).
+#
+# Pensado para Dokploy: el dominio con HTTPS se asigna en la pestaña Domains al servicio
+# gastos-web, puerto 80. No publica puertos en el servidor (para probar en tu PC usa
+# docker-compose.local.yml, ver README).
+#
+# Las variables vienen del archivo .env junto a este archivo (en Dokploy: pestaña Environment).
+
+services:
+  gastos-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gastos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en el .env}
+      POSTGRES_DB: ${POSTGRES_DB:-gastos}
+      TZ: America/La_Paz
+    volumes:
+      - gastos-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - interna
+
+  gastos-api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gastos}:${POSTGRES_PASSWORD}@gastos-db:5432/${POSTGRES_DB:-gastos}
+      APP_USUARIO: ${APP_USUARIO:?Falta APP_USUARIO en el .env}
+      APP_PASSWORD_HASH: ${APP_PASSWORD_HASH:?Falta APP_PASSWORD_HASH en el .env}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      FOTOS_DIR: /data/fotos
+      API_DOCS: "false"
+    volumes:
+      - gastos-fotos:/data/fotos
+    expose:
+      - "8000"
+    depends_on:
+      gastos-db:
+        condition: service_healthy
+    networks:
+      - interna
+
+  gastos-web:
+    build: ./frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    depends_on:
+      gastos-api:
+        condition: service_healthy
+    networks:
+      - interna
+
+# Red propia y explícita: si Dokploy agrega su red al servicio web, el web sigue viendo a la API.
+networks:
+  interna:
+
+# Volúmenes con nombre: sobreviven a los redeploys y entran en los backups de volúmenes de Dokploy.
+volumes:
+  gastos-pgdata:
+  gastos-fotos:

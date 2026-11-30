@@ -1,0 +1,3 @@
+# Los scripts que corren dentro de Linux deben tener fin de línea LF.
+*.sh text eol=lf
+*.conf text eol=lf
