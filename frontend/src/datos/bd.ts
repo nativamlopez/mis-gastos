@@ -26,28 +26,46 @@ export type Almacen = 'kv' | 'gastos' | 'medios' | 'monedas' | 'fotos' | 'miniat
 export const MEDIOS_INICIALES: MedioGuardado[] = [
   { id: 'efectivo', nombre: 'Efectivo', ultimos4: null, activo: true, orden: 1 },
   { id: 'qr-transferencia', nombre: 'QR / Transferencia', ultimos4: null, activo: true, orden: 2 },
+  { id: 'wells-fargo', nombre: 'Wells Fargo', ultimos4: null, activo: true, orden: 3 },
+  { id: 'banco-union', nombre: 'Banco Unión', ultimos4: null, activo: true, orden: 4 },
+  { id: 'banco-bisa', nombre: 'Banco BISA', ultimos4: null, activo: true, orden: 5 },
 ]
 
 export const MONEDAS_INICIALES: MonedaGuardada[] = [
   { codigo: 'BOB', nombre: 'Boliviano', simbolo: 'Bs', activo: true, por_defecto: true },
   { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: 'USD', activo: true, por_defecto: false },
+  { codigo: 'PYG', nombre: 'Guaraní paraguayo', simbolo: 'PYG', activo: true, por_defecto: false },
+  { codigo: 'ARS', nombre: 'Peso argentino', simbolo: 'ARS', activo: true, por_defecto: false },
 ]
 
 const NOMBRE = 'mis-gastos-celular'
 let conexion: Promise<BD> | null = null
 
 export function abrirBD(): Promise<BD> {
-  conexion ??= openDB<Esquema>(NOMBRE, 1, {
-    upgrade(bd, _anterior, _nueva, tx) {
-      bd.createObjectStore('kv')
-      bd.createObjectStore('gastos', { keyPath: 'id' }).createIndex('fecha', 'fecha')
-      bd.createObjectStore('medios', { keyPath: 'id' })
-      bd.createObjectStore('monedas', { keyPath: 'codigo' })
-      bd.createObjectStore('fotos', { keyPath: 'id' })
-      bd.createObjectStore('miniaturas', { keyPath: 'id' })
-      // Datos iniciales.
-      for (const medio of MEDIOS_INICIALES) void tx.objectStore('medios').put(medio)
-      for (const moneda of MONEDAS_INICIALES) void tx.objectStore('monedas').put(moneda)
+  conexion ??= openDB<Esquema>(NOMBRE, 2, {
+    async upgrade(bd, anterior, _nueva, tx) {
+      if (anterior < 1) {
+        bd.createObjectStore('kv')
+        bd.createObjectStore('gastos', { keyPath: 'id' }).createIndex('fecha', 'fecha')
+        bd.createObjectStore('medios', { keyPath: 'id' })
+        bd.createObjectStore('monedas', { keyPath: 'codigo' })
+        bd.createObjectStore('fotos', { keyPath: 'id' })
+        bd.createObjectStore('miniaturas', { keyPath: 'id' })
+      }
+      // Datos iniciales (v2: + PYG, ARS, Wells Fargo, Banco Unión y Banco BISA).
+      // En un celular que ya tenía la app solo se agrega lo que falta, al final de la lista.
+      const medios = tx.objectStore('medios')
+      const monedas = tx.objectStore('monedas')
+      const existentes = await medios.getAll()
+      const nombres = new Set(existentes.map((m) => m.nombre.toLowerCase()))
+      let orden = Math.max(0, ...existentes.map((m) => m.orden))
+      for (const medio of MEDIOS_INICIALES) {
+        if (nombres.has(medio.nombre.toLowerCase()) || (await medios.get(medio.id))) continue
+        await medios.put(existentes.length ? { ...medio, orden: ++orden } : medio)
+      }
+      for (const moneda of MONEDAS_INICIALES) {
+        if (!(await monedas.get(moneda.codigo))) await monedas.put(moneda)
+      }
     },
     blocking() {
       // Otra pestaña con una versión más nueva necesita actualizar la base: se suelta.

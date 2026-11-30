@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import ExcelJS from 'exceljs'
 import { IDBFactory } from 'fake-indexeddb'
 import { unzipSync } from 'fflate'
+import { openDB } from 'idb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { EnUso } from '../lib/errores'
 import { abrirBD, cerrarBD } from './bd'
@@ -33,13 +34,52 @@ beforeEach(async () => {
 })
 
 describe('catálogos', () => {
-  it('arranca con Efectivo, QR / Transferencia, BOB (por defecto) y USD', async () => {
+  it('arranca con las monedas y tarjetas por defecto', async () => {
     const { medios, monedas } = await leerCatalogos()
-    expect(medios.map((m) => m.nombre)).toEqual(['Efectivo', 'QR / Transferencia'])
+    expect(medios.map((m) => m.nombre)).toEqual([
+      'Efectivo',
+      'QR / Transferencia',
+      'Wells Fargo',
+      'Banco Unión',
+      'Banco BISA',
+    ])
     expect(monedas.map((m) => [m.codigo, m.simbolo, m.por_defecto])).toEqual([
       ['BOB', 'Bs', true],
+      ['ARS', 'ARS', false],
+      ['PYG', 'PYG', false],
       ['USD', 'USD', false],
     ])
+  })
+
+  it('un celular con la versión anterior recibe lo nuevo sin perder ni duplicar nada', async () => {
+    // Base como la dejaba la versión 1 de la app, con un medio propio y BOB por defecto.
+    const vieja = await openDB('mis-gastos-celular', 1, {
+      upgrade(bd) {
+        bd.createObjectStore('kv')
+        bd.createObjectStore('gastos', { keyPath: 'id' }).createIndex('fecha', 'fecha')
+        bd.createObjectStore('medios', { keyPath: 'id' })
+        bd.createObjectStore('monedas', { keyPath: 'codigo' })
+        bd.createObjectStore('fotos', { keyPath: 'id' })
+        bd.createObjectStore('miniaturas', { keyPath: 'id' })
+      },
+    })
+    await vieja.put('medios', { id: 'efectivo', nombre: 'Efectivo', ultimos4: null, activo: true, orden: 1 })
+    await vieja.put('medios', { id: 'x', nombre: 'Banco Unión', ultimos4: '1234', activo: true, orden: 2 })
+    await vieja.put('monedas', { codigo: 'BOB', nombre: 'Boliviano', simbolo: 'Bs', activo: true, por_defecto: true })
+    await vieja.put('gastos', { ...datos(), id: 'g1', tiene_foto: false, creado_en: 'a', actualizado_en: 'a' })
+    vieja.close()
+
+    const { medios, monedas } = await leerCatalogos()
+    expect(medios.map((m) => [m.nombre, m.orden])).toEqual([
+      ['Efectivo', 1],
+      ['Banco Unión', 2], // el que ya tenía, con sus últimos 4
+      ['QR / Transferencia', 3],
+      ['Wells Fargo', 4],
+      ['Banco BISA', 5],
+    ])
+    expect(medios[1].ultimos4).toBe('1234')
+    expect(monedas.map((m) => m.codigo)).toEqual(['BOB', 'ARS', 'PYG', 'USD'])
+    expect((await obtenerGasto('g1')).monto).toBe('85.50')
   })
 
   it('no elimina un medio con gastos, sí uno sin gastos', async () => {
@@ -48,7 +88,12 @@ describe('catálogos', () => {
       new EnUso('Tiene 1 gasto. No se puede eliminar: desactívala con el interruptor.'),
     )
     await ajustes.eliminarMedio('qr-transferencia')
-    expect((await leerCatalogos()).medios.map((m) => [m.nombre, m.num_gastos])).toEqual([['Efectivo', 1]])
+    expect((await leerCatalogos()).medios.map((m) => [m.nombre, m.num_gastos])).toEqual([
+      ['Efectivo', 1],
+      ['Wells Fargo', 0],
+      ['Banco Unión', 0],
+      ['Banco BISA', 0],
+    ])
   })
 
   it('moneda por defecto: única, no se desactiva ni se elimina', async () => {

@@ -80,6 +80,7 @@ export function useCatalogos(): Catalogos {
 export const MONEDAS_COMUNES: MonedaComun[] = [
   { codigo: 'BOB', nombre: 'Boliviano', simbolo: 'Bs' },
   { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: 'USD' },
+  { codigo: 'PYG', nombre: 'Guaraní paraguayo', simbolo: 'PYG' },
   { codigo: 'ARS', nombre: 'Peso argentino', simbolo: 'ARS' },
   { codigo: 'CLP', nombre: 'Peso chileno', simbolo: 'CLP' },
   { codigo: 'PEN', nombre: 'Sol peruano', simbolo: 'PEN' },
