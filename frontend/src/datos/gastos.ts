@@ -1,12 +1,8 @@
-import { api, ErrorApi } from '../api/cliente'
-import type { Gasto, GastoDatos, TipoGasto } from '../api/tipos'
-import { abrirBD, type BD, type GastoLocal, type Operacion } from './bd'
-import { eliminarLocal, guardarLocal, sincronizar, type CambioFoto } from './sincronizacion'
+import { ErrorApp } from '../lib/errores'
+import { abrirBD, registrarCambio, type BD } from './bd'
+import type { Gasto, GastoDatos, TipoGasto } from './tipos'
 
-export type { CambioFoto }
-
-// Punto único de acceso a los gastos para las pantallas.
-// Todo se lee y escribe en el teléfono; el servidor se consulta cuando hay señal.
+// Gastos guardados en el celular, con su foto y miniatura.
 
 export interface FiltroGastos {
   desde: string
@@ -17,92 +13,101 @@ export interface FiltroGastos {
 
 /** Gasto tal como lo muestra la app. */
 export interface GastoVista extends Gasto {
-  pendiente: boolean // todavía no está en el servidor (o tiene un cambio sin subir)
-  error?: string // el servidor lo rechazó: hay que corregirlo
-  fotoLocal?: Blob // foto que todavía no se subió (si no, la foto se pide al servidor)
+  miniatura?: Blob // 160 px, para la lista
+  foto?: Blob // completa, solo en obtenerGasto
 }
 
+/** Cambio de foto al guardar. Sin él, la foto queda como estaba. */
+export type CambioFoto = { tipo: 'poner'; foto: Blob; miniatura: Blob } | { tipo: 'quitar' }
+
 export async function guardarGasto(id: string, datos: GastoDatos, cambioFoto?: CambioFoto): Promise<void> {
-  await guardarLocal(id, datos, cambioFoto)
-  void sincronizar()
+  // Los bytes se leen antes de abrir la transacción (IndexedDB la cierra si se espera otra cosa).
+  const bytes =
+    cambioFoto?.tipo === 'poner'
+      ? await Promise.all([cambioFoto.foto.arrayBuffer(), cambioFoto.miniatura.arrayBuffer()])
+      : null
+  const bd = await abrirBD()
+  const tx = bd.transaction(['gastos', 'fotos', 'miniaturas'], 'readwrite')
+  const previo = await tx.objectStore('gastos').get(id)
+  const ahora = new Date().toISOString()
+
+  let tieneFoto = previo?.tiene_foto ?? false
+  if (cambioFoto?.tipo === 'poner' && bytes) {
+    await tx.objectStore('fotos').put({ id, datos: bytes[0], tipo: 'image/jpeg' })
+    await tx.objectStore('miniaturas').put({ id, datos: bytes[1], tipo: 'image/jpeg' })
+    tieneFoto = true
+  } else if (cambioFoto?.tipo === 'quitar') {
+    await tx.objectStore('fotos').delete(id)
+    await tx.objectStore('miniaturas').delete(id)
+    tieneFoto = false
+  }
+
+  await tx.objectStore('gastos').put({
+    id,
+    fecha: datos.fecha,
+    monto: datos.monto,
+    moneda_codigo: datos.moneda_codigo,
+    medio_pago_id: datos.medio_pago_id,
+    es_oficina: datos.es_oficina,
+    nota: datos.nota,
+    tiene_foto: tieneFoto,
+    creado_en: previo?.creado_en ?? ahora,
+    actualizado_en: ahora,
+  })
+  await tx.done
+  await registrarCambio()
   void pedirAlmacenamientoPersistente()
 }
 
 export async function eliminarGasto(id: string): Promise<void> {
-  await eliminarLocal(id)
-  void sincronizar()
-}
-
-/**
- * Gastos del filtro. Con señal, trae la lista del servidor y actualiza la copia local;
- * sin señal, muestra lo que hay en el teléfono (`sinConexion: true`). Lo pendiente siempre aparece.
- */
-export async function listarGastos(
-  filtro: FiltroGastos,
-  signal?: AbortSignal,
-): Promise<{ gastos: GastoVista[]; sinConexion: boolean }> {
-  const inicio = Date.now()
-  let sinConexion = false
-  try {
-    const params = new URLSearchParams({ desde: filtro.desde, hasta: filtro.hasta, tipo: filtro.tipo })
-    if (filtro.medioPagoId) params.set('medio_pago_id', filtro.medioPagoId)
-    const delServidor = await api<Gasto[]>(`/gastos?${params}`, { signal })
-    await actualizarCopiaLocal(filtro, delServidor, inicio)
-  } catch (e) {
-    if (e instanceof ErrorApi && e.transitorio) sinConexion = true
-    else throw e
-  }
-  return { gastos: await leerGastosLocales(filtro), sinConexion }
-}
-
-/** Solo la copia del teléfono (para refrescar la lista cuando avanza la sincronización). */
-export async function leerGastosLocales(filtro: FiltroGastos): Promise<GastoVista[]> {
   const bd = await abrirBD()
-  const [enRango, cola] = await Promise.all([
-    bd.getAllFromIndex('gastos', 'fecha', IDBKeyRange.bound(filtro.desde, filtro.hasta)),
-    bd.getAll('cola'),
+  const tx = bd.transaction(['gastos', 'fotos', 'miniaturas'], 'readwrite')
+  await Promise.all([
+    tx.objectStore('gastos').delete(id),
+    tx.objectStore('fotos').delete(id),
+    tx.objectStore('miniaturas').delete(id),
   ])
-  const ops = new Map(cola.map((op) => [op.id, op]))
+  await tx.done
+  await registrarCambio()
+}
+
+/** Gastos del filtro, del más reciente al más antiguo, con su miniatura. */
+export async function listarGastos(filtro: FiltroGastos): Promise<GastoVista[]> {
+  const bd = await abrirBD()
+  const enRango = await bd.getAllFromIndex('gastos', 'fecha', IDBKeyRange.bound(filtro.desde, filtro.hasta))
   const visibles = enRango
     .filter((g) => cumpleFiltro(g, filtro))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creado_en.localeCompare(a.creado_en))
-  return Promise.all(visibles.map((g) => aVista(bd, g, ops.get(g.id))))
+  return Promise.all(visibles.map((g) => conMiniatura(bd, g)))
 }
 
-/** Un gasto para editar: primero del teléfono; si no está, del servidor. */
-export async function obtenerGasto(id: string, signal?: AbortSignal): Promise<GastoVista> {
+/** Gastos del filtro en orden cronológico (para el Excel), con la foto completa. */
+export async function gastosParaExportar(filtro: FiltroGastos): Promise<(Gasto & { foto?: Blob })[]> {
   const bd = await abrirBD()
-  const [local, op] = await Promise.all([bd.get('gastos', id), bd.get('cola', id)])
-  if (local) return aVista(bd, local, op)
-  if (op?.tipo === 'eliminar') throw new ErrorApi(404, 'Este gasto ya no existe.')
-  const g = await api<Gasto>(`/gastos/${id}`, { signal })
-  await bd.put('gastos', { ...g, vistoEn: Date.now() })
-  return { ...g, pendiente: false }
+  const enRango = await bd.getAllFromIndex('gastos', 'fecha', IDBKeyRange.bound(filtro.desde, filtro.hasta))
+  const visibles = enRango
+    .filter((g) => cumpleFiltro(g, filtro))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.creado_en.localeCompare(b.creado_en))
+  return Promise.all(
+    visibles.map(async (g) => {
+      const foto = g.tiene_foto ? await bd.get('fotos', g.id) : undefined
+      return foto ? { ...g, foto: new Blob([foto.datos], { type: foto.tipo }) } : g
+    }),
+  )
 }
 
-// Mismo Blob mientras la foto pendiente no cambie: así la miniatura no parpadea al refrescar.
-let blobs = new Map<string, Blob>()
-
-async function aVista(bd: BD, local: GastoLocal, op: Operacion | undefined): Promise<GastoVista> {
-  const { vistoEn: _, ...g } = local
-  const vista: GastoVista = { ...g, pendiente: op !== undefined, error: op?.error }
-  if (op?.foto === 'subir') {
-    const clave = `${op.id}:${op.version}`
-    let blob = blobs.get(clave)
-    if (!blob) {
-      const foto = await bd.get('fotos', op.id)
-      if (foto) {
-        blob = new Blob([foto.datos], { type: foto.tipo })
-        blobs = new Map([...blobs].filter(([k]) => !k.startsWith(`${op.id}:`)))
-        blobs.set(clave, blob)
-      }
-    }
-    vista.fotoLocal = blob
-  }
+/** Un gasto para editar, con su foto completa. */
+export async function obtenerGasto(id: string): Promise<GastoVista> {
+  const bd = await abrirBD()
+  const gasto = await bd.get('gastos', id)
+  if (!gasto) throw new ErrorApp('Este gasto ya no existe.')
+  const vista = await conMiniatura(bd, gasto)
+  const foto = gasto.tiene_foto ? await bd.get('fotos', id) : undefined
+  if (foto) vista.foto = new Blob([foto.datos], { type: foto.tipo })
   return vista
 }
 
-function cumpleFiltro(g: Gasto, f: FiltroGastos): boolean {
+export function cumpleFiltro(g: Gasto, f: FiltroGastos): boolean {
   if (g.fecha < f.desde || g.fecha > f.hasta) return false
   if (f.medioPagoId === 'otro' && g.medio_pago_id !== null) return false
   if (f.medioPagoId && f.medioPagoId !== 'otro' && g.medio_pago_id !== f.medioPagoId) return false
@@ -111,40 +116,28 @@ function cumpleFiltro(g: Gasto, f: FiltroGastos): boolean {
   return true
 }
 
-/**
- * Deja la copia local igual a lo que dijo el servidor para ese filtro, sin tocar:
- * - lo que tiene cambios pendientes (manda la versión del teléfono), ni
- * - lo confirmado después de que empezó la consulta (la respuesta podría ser más vieja).
- */
-async function actualizarCopiaLocal(filtro: FiltroGastos, delServidor: Gasto[], inicio: number) {
-  const bd = await abrirBD()
-  const tx = bd.transaction(['gastos', 'cola'], 'readwrite')
-  const gastos = tx.objectStore('gastos')
-  const pendientes = new Set(await tx.objectStore('cola').getAllKeys())
-  const locales = await gastos.index('fecha').getAll(IDBKeyRange.bound(filtro.desde, filtro.hasta))
-  const porId = new Map(locales.map((g) => [g.id, g]))
-  const intocable = (g: GastoLocal | undefined) =>
-    g !== undefined && (pendientes.has(g.id) || g.vistoEn > inicio)
+// Mismo Blob mientras el gasto no cambie: así la miniatura no parpadea al refrescar la lista.
+let miniaturas = new Map<string, Blob>()
 
-  for (const g of delServidor) {
-    if (pendientes.has(g.id)) continue
-    const local = porId.get(g.id) ?? (await gastos.get(g.id)) // pudo cambiar de fecha
-    if (!intocable(local)) await gastos.put({ ...g, vistoEn: inicio })
-  }
-  const enServidor = new Set(delServidor.map((g) => g.id))
-  for (const local of locales) {
-    // Ya no está en el servidor (se eliminó o dejó de cumplir el filtro): fuera de la copia.
-    if (cumpleFiltro(local, filtro) && !enServidor.has(local.id) && local.vistoEn > 0 && !intocable(local)) {
-      await gastos.delete(local.id)
+async function conMiniatura(bd: BD, gasto: Gasto): Promise<GastoVista> {
+  if (!gasto.tiene_foto) return { ...gasto }
+  const clave = `${gasto.id}:${gasto.actualizado_en}`
+  let blob = miniaturas.get(clave)
+  if (!blob) {
+    const guardada = await bd.get('miniaturas', gasto.id)
+    if (guardada) {
+      blob = new Blob([guardada.datos], { type: guardada.tipo })
+      miniaturas = new Map([...miniaturas].filter(([k]) => !k.startsWith(`${gasto.id}:`)))
+      miniaturas.set(clave, blob)
     }
   }
-  await tx.done
+  return { ...gasto, miniatura: blob }
 }
 
 let persistenciaPedida = false
 
-/** Pide al navegador que no borre los datos locales (iOS los puede limpiar si falta espacio). */
-async function pedirAlmacenamientoPersistente() {
+/** Pide al navegador que no borre los datos del celular (iOS los puede limpiar si falta espacio). */
+export async function pedirAlmacenamientoPersistente() {
   if (persistenciaPedida || !navigator.storage?.persist) return
   persistenciaPedida = true
   try {

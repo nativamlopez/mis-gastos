@@ -67,8 +67,8 @@ export function AyudaInstalar() {
         <li>
           <Smartphone size={22} aria-hidden />
           <span>
-            Desde ahora abre la app con su ícono: funciona sin señal y tus gastos quedan guardados
-            ahí.
+            Desde ahora abre la app con su ícono: funciona sin señal y tus gastos se guardan ahí.
+            Lo que registres en Safari no aparece en la app instalada.
           </span>
         </li>
       </ol>

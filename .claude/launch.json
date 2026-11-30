@@ -12,17 +12,6 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend", "run", "preview"],
       "port": 5191
-    },
-    {
-      "name": "docker-local",
-      "url": "http://localhost:8090",
-      "port": 8090
-    },
-    {
-      "name": "backend",
-      "runtimeExecutable": "backend/.venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--port", "8010"],
-      "port": 8010
     }
   ]
 }

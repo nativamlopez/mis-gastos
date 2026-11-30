@@ -1,30 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { Gasto, GastoDatos } from '../api/tipos'
+import type { Gasto, MedioGuardado, MonedaGuardada } from './tipos'
 
-// Base local del teléfono (IndexedDB). Es lo que permite registrar y ver gastos sin señal.
+// Base de datos del celular (IndexedDB). Aquí vive toda la información de la app:
+// por eso es importante hacer copias de seguridad (Ajustes → Copia de seguridad).
 
-/** Copia local de un gasto: lo que muestra la app, esté subido o no. */
-export interface GastoLocal extends Gasto {
-  /** Momento (ms) en que esta copia se confirmó contra el servidor; 0 si nunca. */
-  vistoEn: number
-}
-
-/** Cambio pendiente de subir. Hay como mucho uno por gasto: el último estado gana. */
-export interface Operacion {
-  id: string // id del gasto
-  tipo: 'guardar' | 'eliminar'
-  datos?: GastoDatos // estado completo, para 'guardar'
-  version: number // sube con cada cambio local; evita borrar un cambio más nuevo al confirmar
-  creada: number // orden de subida (ms del primer cambio pendiente)
-  error?: string // último rechazo del servidor (dato inválido): hay que corregir el gasto
-  /** Ya se intentó enviar: el servidor pudo recibirlo aunque la respuesta no haya llegado. */
-  intentado?: boolean
-  /** Cambio de foto pendiente: subir la que está en el almacén `fotos`, o quitarla del servidor. */
-  foto?: 'subir' | 'quitar'
-}
-
-/** Foto comprimida esperando subirse. Se borra del teléfono apenas llega al servidor. */
-export interface FotoLocal {
+/** Foto comprimida (JPEG ~300 KB) o su miniatura (160 px), guardadas como bytes. */
+export interface Imagen {
   id: string // id del gasto
   datos: ArrayBuffer
   tipo: string
@@ -32,30 +13,44 @@ export interface FotoLocal {
 
 interface Esquema extends DBSchema {
   kv: { key: string; value: unknown }
-  gastos: { key: string; value: GastoLocal; indexes: { fecha: string } }
-  cola: { key: string; value: Operacion; indexes: { creada: number } }
-  fotos: { key: string; value: FotoLocal }
+  gastos: { key: string; value: Gasto; indexes: { fecha: string } }
+  medios: { key: string; value: MedioGuardado }
+  monedas: { key: string; value: MonedaGuardada }
+  fotos: { key: string; value: Imagen }
+  miniaturas: { key: string; value: Imagen }
 }
 
 export type BD = IDBPDatabase<Esquema>
+export type Almacen = 'kv' | 'gastos' | 'medios' | 'monedas' | 'fotos' | 'miniaturas'
 
+export const MEDIOS_INICIALES: MedioGuardado[] = [
+  { id: 'efectivo', nombre: 'Efectivo', ultimos4: null, activo: true, orden: 1 },
+  { id: 'qr-transferencia', nombre: 'QR / Transferencia', ultimos4: null, activo: true, orden: 2 },
+]
+
+export const MONEDAS_INICIALES: MonedaGuardada[] = [
+  { codigo: 'BOB', nombre: 'Boliviano', simbolo: 'Bs', activo: true, por_defecto: true },
+  { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: 'USD', activo: true, por_defecto: false },
+]
+
+const NOMBRE = 'mis-gastos-celular'
 let conexion: Promise<BD> | null = null
 
 export function abrirBD(): Promise<BD> {
-  conexion ??= openDB<Esquema>('mis-gastos', 2, {
-    upgrade(bd, versionAnterior) {
-      if (versionAnterior < 1) {
-        bd.createObjectStore('kv')
-        bd.createObjectStore('gastos', { keyPath: 'id' }).createIndex('fecha', 'fecha')
-        bd.createObjectStore('cola', { keyPath: 'id' }).createIndex('creada', 'creada')
-      }
-      if (versionAnterior < 2) {
-        // Etapa 4: fotos pendientes de subir (como ArrayBuffer: funciona en todos los navegadores).
-        bd.createObjectStore('fotos', { keyPath: 'id' })
-      }
+  conexion ??= openDB<Esquema>(NOMBRE, 1, {
+    upgrade(bd, _anterior, _nueva, tx) {
+      bd.createObjectStore('kv')
+      bd.createObjectStore('gastos', { keyPath: 'id' }).createIndex('fecha', 'fecha')
+      bd.createObjectStore('medios', { keyPath: 'id' })
+      bd.createObjectStore('monedas', { keyPath: 'codigo' })
+      bd.createObjectStore('fotos', { keyPath: 'id' })
+      bd.createObjectStore('miniaturas', { keyPath: 'id' })
+      // Datos iniciales.
+      for (const medio of MEDIOS_INICIALES) void tx.objectStore('medios').put(medio)
+      for (const moneda of MONEDAS_INICIALES) void tx.objectStore('monedas').put(moneda)
     },
     blocking() {
-      // Una versión más nueva de la app (otra pestaña) necesita actualizar la base: se suelta.
+      // Otra pestaña con una versión más nueva necesita actualizar la base: se suelta.
       void conexion?.then((bd) => bd.close())
       conexion = null
     },
@@ -69,10 +64,32 @@ export async function cerrarBD(): Promise<void> {
   conexion = null
 }
 
-export async function leerKV<T>(clave: string): Promise<T | undefined> {
-  return (await (await abrirBD()).get('kv', clave)) as T | undefined
+// ---------------- Avisos de cambios (para refrescar pantallas) ----------------
+
+const oyentes = new Set<() => void>()
+let revision = 0
+
+export function suscribirCambios(oyente: () => void): () => void {
+  oyentes.add(oyente)
+  return () => oyentes.delete(oyente)
 }
 
-export async function guardarKV(clave: string, valor: unknown): Promise<void> {
-  await (await abrirBD()).put('kv', valor, clave)
+export function revisionActual(): number {
+  return revision
+}
+
+/**
+ * Se llama después de cada cambio en los datos: suma un cambio "sin copia de seguridad"
+ * (para el recordatorio) y avisa a las pantallas.
+ */
+export async function registrarCambio(): Promise<void> {
+  const bd = await abrirBD()
+  const actuales = ((await bd.get('kv', 'cambiosSinCopia')) as number | undefined) ?? 0
+  await bd.put('kv', actuales + 1, 'cambiosSinCopia')
+  avisar()
+}
+
+export function avisar() {
+  revision += 1
+  oyentes.forEach((o) => o())
 }

@@ -1,10 +1,10 @@
-import { ArrowLeft, Trash2, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { ErrorApi, mensajeDeError } from '../api/cliente'
 import { Confirmar } from '../componentes/Confirmar'
 import { useToast } from '../componentes/Toast'
 import { useCatalogos } from '../datos/catalogos'
 import { eliminarGasto, guardarGasto, obtenerGasto, type GastoVista } from '../datos/gastos'
+import { mensajeDeError } from '../lib/errores'
 import { volver } from '../lib/ruta'
 import { FormularioGasto } from './FormularioGasto'
 
@@ -16,14 +16,13 @@ export function EditarGasto({ id }: { id: string }) {
   const [confirmando, setConfirmando] = useState(false)
 
   useEffect(() => {
-    const control = new AbortController()
-    obtenerGasto(id, control.signal)
-      .then(setGasto)
-      .catch((e) => {
-        if (control.signal.aborted) return
-        setError(e instanceof ErrorApi && e.status === 404 ? 'Este gasto ya no existe.' : mensajeDeError(e))
-      })
-    return () => control.abort()
+    let vigente = true
+    obtenerGasto(id)
+      .then((g) => vigente && setGasto(g))
+      .catch((e) => vigente && setError(mensajeDeError(e)))
+    return () => {
+      vigente = false
+    }
   }, [id])
 
   async function eliminar() {
@@ -44,12 +43,6 @@ export function EditarGasto({ id }: { id: string }) {
 
       {error && <p className="centrado">{error}</p>}
       {!error && (!gasto || catalogos.estado !== 'listo') && <p className="centrado">Cargando…</p>}
-      {gasto?.error && (
-        <p className="aviso error" role="alert">
-          <TriangleAlert size={18} aria-hidden />
-          No se pudo subir: {gasto.error} Corrígelo y guárdalo de nuevo.
-        </p>
-      )}
       {!error && gasto && catalogos.estado === 'listo' && (
         <FormularioGasto
           inicial={gasto}
@@ -71,7 +64,7 @@ export function EditarGasto({ id }: { id: string }) {
       {confirmando && (
         <Confirmar
           titulo="¿Eliminar este gasto?"
-          texto="No se puede deshacer."
+          texto="Se borra de este celular junto con su foto. No se puede deshacer."
           confirmar="Eliminar gasto"
           onConfirmar={() => void eliminar()}
           onCancelar={() => setConfirmando(false)}

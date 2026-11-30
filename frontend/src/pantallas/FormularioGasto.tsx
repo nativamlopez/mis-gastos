@@ -1,15 +1,15 @@
 import { Briefcase, CalendarDays, Camera, ImageOff, RefreshCw, User, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { mensajeDeError } from '../api/cliente'
-import type { GastoDatos } from '../api/tipos'
 import { Selector } from '../componentes/controles'
 import { useUrlDeBlob } from '../componentes/Miniatura'
 import { useToast } from '../componentes/Toast'
 import { useCatalogos } from '../datos/catalogos'
 import type { CambioFoto, GastoVista } from '../datos/gastos'
+import type { GastoDatos } from '../datos/tipos'
+import { mensajeDeError } from '../lib/errores'
 import { fechaConDia, horaActual, hoyISO } from '../lib/fechas'
-import { comprimirFoto, urlMiniatura } from '../lib/fotos'
+import { comprimirFoto } from '../lib/fotos'
 import { etiquetaMedio, formatearMonto, parsearMonto } from '../lib/formato'
 import { guardarUltimoUsado, leerUltimoUsado } from '../lib/preferencias'
 
@@ -28,7 +28,7 @@ interface Props {
 type EstadoFoto =
   | { tipo: 'ninguna' }
   | { tipo: 'existente' } // la que ya tenía el gasto
-  | { tipo: 'nueva'; blob: Blob }
+  | { tipo: 'nueva'; foto: Blob; miniatura: Blob }
 
 interface Errores {
   monto?: string
@@ -88,7 +88,7 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
     if (!archivo) return
     setProcesandoFoto(true)
     try {
-      setFoto({ tipo: 'nueva', blob: await comprimirFoto(archivo) })
+      setFoto({ tipo: 'nueva', ...(await comprimirFoto(archivo)) })
     } catch (err) {
       toast(mensajeDeError(err), 'error')
     } finally {
@@ -97,7 +97,7 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
   }
 
   function cambioDeFoto(): CambioFoto | undefined {
-    if (foto.tipo === 'nueva') return { tipo: 'subir', blob: foto.blob }
+    if (foto.tipo === 'nueva') return { tipo: 'poner', foto: foto.foto, miniatura: foto.miniatura }
     if (foto.tipo === 'ninguna' && inicial?.tiene_foto) return { tipo: 'quitar' }
     return undefined
   }
@@ -177,8 +177,7 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
           </button>
         ) : (
           <FotoElegida
-            blob={foto.tipo === 'nueva' ? foto.blob : inicial?.fotoLocal}
-            urlServidor={foto.tipo === 'existente' && inicial ? urlMiniatura(inicial) : undefined}
+            blob={foto.tipo === 'nueva' ? foto.miniatura : (inicial?.miniatura ?? inicial?.foto)}
             procesando={procesandoFoto}
             onRetomar={() => camaraRef.current?.click()}
             onQuitar={() => setFoto({ tipo: 'ninguna' })}
@@ -342,27 +341,23 @@ export function FormularioGasto({ inicial, textoBoton, enviar, pie }: Props) {
 
 function FotoElegida({
   blob,
-  urlServidor,
   procesando,
   onRetomar,
   onQuitar,
 }: {
   blob?: Blob
-  urlServidor?: string
   procesando: boolean
   onRetomar: () => void
   onQuitar: () => void
 }) {
-  const urlLocal = useUrlDeBlob(blob)
-  const [fallo, setFallo] = useState(false)
-  const src = urlLocal ?? urlServidor
+  const src = useUrlDeBlob(blob)
 
   return (
     <div className="foto-elegida">
-      {src && !fallo ? (
-        <img src={src} alt="Foto del comprobante" onError={() => setFallo(true)} />
+      {src ? (
+        <img src={src} alt="Foto del comprobante" />
       ) : (
-        <span className="foto-sin-vista" title="Sin conexión para mostrarla">
+        <span className="foto-sin-vista" title="No se encontró la foto">
           <ImageOff size={24} aria-hidden />
         </span>
       )}

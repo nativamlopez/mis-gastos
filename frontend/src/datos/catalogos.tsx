@@ -1,17 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, mensajeDeError } from '../api/cliente'
-import type { MedioPago, Moneda, MonedaComun } from '../api/tipos'
-import { guardarKV, leerKV } from './bd'
+import { EnUso, ErrorApp, mensajeDeError } from '../lib/errores'
+import { cantidadGastos } from '../lib/formato'
+import { nuevoId } from '../lib/ids'
+import { abrirBD, registrarCambio, suscribirCambios } from './bd'
+import type { MedioGuardado, MedioPago, Moneda, MonedaComun, MonedaGuardada } from './tipos'
 
-// Medios de pago y monedas: los usan Registrar, Mis gastos y Ajustes.
-// Se guarda una copia en el teléfono para poder registrar gastos sin señal.
-
-const CLAVE = 'catalogos'
-
-interface Copia {
-  medios: MedioPago[]
-  monedas: Moneda[]
-}
+// Medios de pago y monedas (guardados en el celular). Los usan Registrar, Mis gastos y Ajustes.
 
 interface Catalogos {
   medios: MedioPago[]
@@ -23,6 +17,25 @@ interface Catalogos {
 
 const Contexto = createContext<Catalogos | null>(null)
 
+export async function leerCatalogos(): Promise<{ medios: MedioPago[]; monedas: Moneda[] }> {
+  const bd = await abrirBD()
+  const [medios, monedas, gastos] = await Promise.all([bd.getAll('medios'), bd.getAll('monedas'), bd.getAll('gastos')])
+  const porMedio = new Map<string, number>()
+  const porMoneda = new Map<string, number>()
+  for (const g of gastos) {
+    if (g.medio_pago_id) porMedio.set(g.medio_pago_id, (porMedio.get(g.medio_pago_id) ?? 0) + 1)
+    porMoneda.set(g.moneda_codigo, (porMoneda.get(g.moneda_codigo) ?? 0) + 1)
+  }
+  return {
+    medios: medios
+      .sort((a, b) => a.orden - b.orden)
+      .map((m) => ({ ...m, num_gastos: porMedio.get(m.id) ?? 0 })),
+    monedas: monedas
+      .sort((a, b) => Number(b.por_defecto) - Number(a.por_defecto) || a.codigo.localeCompare(b.codigo))
+      .map((m) => ({ ...m, num_gastos: porMoneda.get(m.codigo) ?? 0 })),
+  }
+}
+
 export function CatalogosProvider({ children }: { children: ReactNode }) {
   const [medios, setMedios] = useState<MedioPago[]>([])
   const [monedas, setMonedas] = useState<Moneda[]>([])
@@ -31,36 +44,21 @@ export function CatalogosProvider({ children }: { children: ReactNode }) {
 
   const recargar = useCallback(async () => {
     try {
-      const [m, mo] = await Promise.all([
-        api<MedioPago[]>('/medios-pago'),
-        api<Moneda[]>('/monedas'),
-      ])
-      setMedios(m)
-      setMonedas(mo)
+      const datos = await leerCatalogos()
+      setMedios(datos.medios)
+      setMonedas(datos.monedas)
       setEstado('listo')
       setError('')
-      await guardarKV(CLAVE, { medios: m, monedas: mo } satisfies Copia)
     } catch (e) {
-      // Sin señal: si hay copia en el teléfono se sigue usando.
       setError(mensajeDeError(e))
       setEstado((anterior) => (anterior === 'listo' ? 'listo' : 'error'))
     }
   }, [])
 
   useEffect(() => {
-    let vigente = true
-    void (async () => {
-      const copia = await leerKV<Copia>(CLAVE).catch(() => undefined)
-      if (vigente && copia) {
-        setMedios(copia.medios)
-        setMonedas(copia.monedas)
-        setEstado('listo')
-      }
-      await recargar()
-    })()
-    return () => {
-      vigente = false
-    }
+    void recargar()
+    // Cualquier cambio (un gasto nuevo, una restauración) actualiza las cantidades de gastos.
+    return suscribirCambios(() => void recargar())
   }, [recargar])
 
   const valor = useMemo(
@@ -76,21 +74,112 @@ export function useCatalogos(): Catalogos {
   return valor
 }
 
-// --- Operaciones de Ajustes (requieren conexión) ---
+// ---------------- Operaciones de Ajustes ----------------
+
+// Lista de "+ Agregar moneda". Para BOB se muestra "Bs"; para las demás, el código.
+export const MONEDAS_COMUNES: MonedaComun[] = [
+  { codigo: 'BOB', nombre: 'Boliviano', simbolo: 'Bs' },
+  { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: 'USD' },
+  { codigo: 'ARS', nombre: 'Peso argentino', simbolo: 'ARS' },
+  { codigo: 'CLP', nombre: 'Peso chileno', simbolo: 'CLP' },
+  { codigo: 'PEN', nombre: 'Sol peruano', simbolo: 'PEN' },
+  { codigo: 'BRL', nombre: 'Real brasileño', simbolo: 'BRL' },
+  { codigo: 'EUR', nombre: 'Euro', simbolo: 'EUR' },
+]
+
+const mensajeEnUso = (n: number) =>
+  `Tiene ${cantidadGastos(n)}. No se puede eliminar: desactívala con el interruptor.`
+
+async function contarGastos(condicion: (g: { medio_pago_id: string | null; moneda_codigo: string }) => boolean) {
+  const gastos = await (await abrirBD()).getAll('gastos')
+  return gastos.filter(condicion).length
+}
+
+async function medio(id: string): Promise<MedioGuardado> {
+  const m = await (await abrirBD()).get('medios', id)
+  if (!m) throw new ErrorApp('El medio de pago no existe.')
+  return m
+}
+
+async function moneda(codigo: string): Promise<MonedaGuardada> {
+  const m = await (await abrirBD()).get('monedas', codigo)
+  if (!m) throw new ErrorApp(`La moneda ${codigo} no existe.`)
+  return m
+}
+
+async function guardar<T>(almacen: 'medios' | 'monedas', valor: T) {
+  await (await abrirBD()).put(almacen, valor as never)
+  await registrarCambio()
+}
 
 export const ajustes = {
-  crearMedio: (nombre: string, ultimos4: string | null) =>
-    api<MedioPago>('/medios-pago', { method: 'POST', body: { nombre, ultimos4 } }),
-  editarMedio: (id: string, cambios: Partial<Pick<MedioPago, 'nombre' | 'ultimos4' | 'activo'>>) =>
-    api<MedioPago>(`/medios-pago/${id}`, { method: 'PATCH', body: cambios }),
-  ordenarMedios: (ids: string[]) => api<void>('/medios-pago/orden', { method: 'PUT', body: { ids } }),
-  eliminarMedio: (id: string) => api<void>(`/medios-pago/${id}`, { method: 'DELETE' }),
+  async crearMedio(nombre: string, ultimos4: string | null) {
+    const todos = await (await abrirBD()).getAll('medios')
+    const orden = Math.max(0, ...todos.map((m) => m.orden)) + 1
+    await guardar('medios', { id: nuevoId(), nombre, ultimos4, activo: true, orden } satisfies MedioGuardado)
+  },
 
-  monedasComunes: () => api<MonedaComun[]>('/monedas/comunes'),
-  crearMoneda: (codigo: string, nombre: string | null) =>
-    api<Moneda>('/monedas', { method: 'POST', body: { codigo, nombre } }),
-  editarMoneda: (codigo: string, cambios: Partial<Pick<Moneda, 'nombre' | 'activo'>>) =>
-    api<Moneda>(`/monedas/${codigo}`, { method: 'PATCH', body: cambios }),
-  monedaPorDefecto: (codigo: string) => api<Moneda>(`/monedas/${codigo}/por-defecto`, { method: 'POST' }),
-  eliminarMoneda: (codigo: string) => api<void>(`/monedas/${codigo}`, { method: 'DELETE' }),
+  async editarMedio(id: string, cambios: Partial<Pick<MedioGuardado, 'nombre' | 'ultimos4' | 'activo'>>) {
+    await guardar('medios', { ...(await medio(id)), ...cambios })
+  },
+
+  async ordenarMedios(ids: string[]) {
+    const bd = await abrirBD()
+    const tx = bd.transaction('medios', 'readwrite')
+    const todos = await tx.store.getAll()
+    for (const m of todos) await tx.store.put({ ...m, orden: ids.indexOf(m.id) + 1 })
+    await tx.done
+    await registrarCambio()
+  },
+
+  async eliminarMedio(id: string) {
+    const n = await contarGastos((g) => g.medio_pago_id === id)
+    if (n > 0) throw new EnUso(mensajeEnUso(n))
+    await (await abrirBD()).delete('medios', id)
+    await registrarCambio()
+  },
+
+  async crearMoneda(codigo: string, nombre: string | null) {
+    if (await (await abrirBD()).get('monedas', codigo)) {
+      throw new ErrorApp(`La moneda ${codigo} ya existe. Si está desactivada, actívala con el interruptor.`)
+    }
+    const comun = MONEDAS_COMUNES.find((m) => m.codigo === codigo)
+    await guardar('monedas', {
+      codigo,
+      nombre: nombre || comun?.nombre || codigo,
+      simbolo: comun?.simbolo ?? codigo,
+      activo: true,
+      por_defecto: false,
+    } satisfies MonedaGuardada)
+  },
+
+  async editarMoneda(codigo: string, cambios: Partial<Pick<MonedaGuardada, 'nombre' | 'activo'>>) {
+    const actual = await moneda(codigo)
+    if (cambios.activo === false && actual.por_defecto) {
+      throw new ErrorApp('La moneda por defecto no se puede desactivar.')
+    }
+    await guardar('monedas', { ...actual, ...cambios })
+  },
+
+  /** La marca como moneda por defecto (y la activa). Solo puede haber una. */
+  async monedaPorDefecto(codigo: string) {
+    await moneda(codigo)
+    const bd = await abrirBD()
+    const tx = bd.transaction('monedas', 'readwrite')
+    for (const m of await tx.store.getAll()) {
+      const esta = m.codigo === codigo
+      await tx.store.put({ ...m, por_defecto: esta, activo: esta ? true : m.activo })
+    }
+    await tx.done
+    await registrarCambio()
+  },
+
+  async eliminarMoneda(codigo: string) {
+    const actual = await moneda(codigo)
+    if (actual.por_defecto) throw new EnUso('No se puede eliminar la moneda por defecto.')
+    const n = await contarGastos((g) => g.moneda_codigo === codigo)
+    if (n > 0) throw new EnUso(mensajeEnUso(n))
+    await (await abrirBD()).delete('monedas', codigo)
+    await registrarCambio()
+  },
 }

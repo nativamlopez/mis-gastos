@@ -1,18 +1,27 @@
-export interface MedioPago {
+// Todo se guarda en el propio celular (IndexedDB). No hay servidor.
+
+export interface MedioGuardado {
   id: string
   nombre: string
   ultimos4: string | null
   activo: boolean
   orden: number
+}
+
+export interface MonedaGuardada {
+  codigo: string
+  nombre: string
+  simbolo: string // "Bs" para BOB; el código para las demás
+  activo: boolean
+  por_defecto: boolean
+}
+
+/** Como se muestran en Ajustes y en los filtros: con la cantidad de gastos que los usan. */
+export interface MedioPago extends MedioGuardado {
   num_gastos: number
 }
 
-export interface Moneda {
-  codigo: string
-  nombre: string
-  simbolo: string
-  activo: boolean
-  por_defecto: boolean
+export interface Moneda extends MonedaGuardada {
   num_gastos: number
 }
 
@@ -35,7 +44,7 @@ export interface Gasto {
   actualizado_en: string
 }
 
-/** Lo que se envía en PUT /gastos/{id}. */
+/** Lo que entrega el formulario al guardar. */
 export interface GastoDatos {
   fecha: string
   monto: string
@@ -43,7 +52,6 @@ export interface GastoDatos {
   medio_pago_id: string | null
   es_oficina: boolean
   nota: string
-  creado_en?: string
 }
 
 export type TipoGasto = 'todos' | 'oficina' | 'personal'

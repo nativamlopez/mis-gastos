@@ -1,7 +1,6 @@
 import { ReceiptText } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { GastoVista } from '../datos/gastos'
-import { urlMiniatura } from '../lib/fotos'
 
 /** URL temporal para mostrar un Blob; se libera sola. */
 export function useUrlDeBlob(blob: Blob | undefined): string | undefined {
@@ -18,15 +17,9 @@ export function useUrlDeBlob(blob: Blob | undefined): string | undefined {
   return url
 }
 
-/**
- * Miniatura de la lista: la foto pendiente del teléfono, o la miniatura del servidor.
- * Sin foto (o sin señal para traerla) muestra un recibo con borde punteado.
- */
+/** Miniatura de la lista; sin foto muestra un recibo con borde punteado. */
 export function Miniatura({ gasto }: { gasto: GastoVista }) {
-  const local = useUrlDeBlob(gasto.fotoLocal)
-  const [fallo, setFallo] = useState(false)
-  const src = local ?? (gasto.tiene_foto && !fallo ? urlMiniatura(gasto) : undefined)
-
+  const src = useUrlDeBlob(gasto.miniatura)
   if (!src) {
     return (
       <span className="miniatura vacia" aria-hidden>
@@ -34,14 +27,5 @@ export function Miniatura({ gasto }: { gasto: GastoVista }) {
       </span>
     )
   }
-  return (
-    <img
-      className="miniatura"
-      src={src}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      onError={() => setFallo(true)}
-    />
-  )
+  return <img className="miniatura" src={src} alt="" decoding="async" />
 }

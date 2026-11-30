@@ -1,4 +1,4 @@
-import type { TipoGasto } from '../api/tipos'
+import type { TipoGasto } from '../datos/tipos'
 import type { FiltroGastos } from '../datos/gastos'
 import { etiquetaRango, hoyISO, rangoMes } from '../lib/fechas'
 

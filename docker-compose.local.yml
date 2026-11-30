@@ -1,9 +1,0 @@
-# Solo para probar el stack completo en tu PC, sin Dokploy:
-#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
-# Abre http://localhost:8090 (o el PUERTO_WEB del .env).
-name: misgastos-local
-
-services:
-  gastos-web:
-    ports:
-      - "127.0.0.1:${PUERTO_WEB:-8090}:80"

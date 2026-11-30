@@ -12,26 +12,48 @@ interface Decodificada {
   liberar: () => void
 }
 
-export async function comprimirFoto(archivo: Blob): Promise<Blob> {
+const LADO_MINIATURA = 160
+
+/** Devuelve la foto comprimida y una miniatura cuadrada de 160 px (para la lista). */
+export async function comprimirFoto(archivo: Blob): Promise<{ foto: Blob; miniatura: Blob }> {
   const { fuente, ancho, alto, liberar } = await decodificar(archivo)
   try {
     const escala = Math.min(1, LADO_MAXIMO / Math.max(ancho, alto))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(ancho * escala)
-    canvas.height = Math.round(alto * escala)
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('No se pudo procesar la foto.')
-    ctx.fillStyle = '#fff' // por si es un PNG con transparencia
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(fuente, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob | null>((listo) => canvas.toBlob(listo, 'image/jpeg', CALIDAD))
-    canvas.width = canvas.height = 0 // iOS libera la memoria del canvas
-    if (!blob) throw new Error('No se pudo procesar la foto.')
-    return blob
+    const foto = await dibujar(fuente, Math.round(ancho * escala), Math.round(alto * escala), 0, 0, ancho, alto, CALIDAD)
+    // Miniatura: recorte cuadrado del centro.
+    const lado = Math.min(ancho, alto)
+    const miniatura = await dibujar(
+      fuente, LADO_MINIATURA, LADO_MINIATURA, (ancho - lado) / 2, (alto - lado) / 2, lado, lado, 0.75,
+    )
+    return { foto, miniatura }
   } finally {
     liberar()
   }
+}
+
+async function dibujar(
+  fuente: CanvasImageSource,
+  anchoFinal: number,
+  altoFinal: number,
+  sx: number,
+  sy: number,
+  sAncho: number,
+  sAlto: number,
+  calidad: number,
+): Promise<Blob> {
+  const canvas = document.createElement('canvas')
+  canvas.width = anchoFinal
+  canvas.height = altoFinal
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('No se pudo procesar la foto.')
+  ctx.fillStyle = '#fff' // por si es un PNG con transparencia
+  ctx.fillRect(0, 0, anchoFinal, altoFinal)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(fuente, sx, sy, sAncho, sAlto, 0, 0, anchoFinal, altoFinal)
+  const blob = await new Promise<Blob | null>((listo) => canvas.toBlob(listo, 'image/jpeg', calidad))
+  canvas.width = canvas.height = 0 // iOS libera la memoria del canvas
+  if (!blob) throw new Error('No se pudo procesar la foto.')
+  return blob
 }
 
 /**
@@ -57,8 +79,4 @@ async function decodificar(archivo: Blob): Promise<Decodificada> {
     throw new Error('No se pudo leer la foto. Intenta de nuevo.')
   }
   return { fuente: img, ancho: img.naturalWidth, alto: img.naturalHeight, liberar: () => URL.revokeObjectURL(url) }
-}
-
-export function urlMiniatura(gasto: { id: string; actualizado_en: string }): string {
-  return `/api/gastos/${gasto.id}/foto/miniatura?v=${encodeURIComponent(gasto.actualizado_en)}`
 }

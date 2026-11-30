@@ -1,11 +1,27 @@
-import { ArrowDown, ArrowLeft, ArrowUp, Circle, CircleCheck, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
-import { ErrorApi, mensajeDeError } from '../api/cliente'
-import type { MedioPago, Moneda, MonedaComun } from '../api/tipos'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Circle,
+  CircleCheck,
+  CloudUpload,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Confirmar } from '../componentes/Confirmar'
 import { Interruptor, Selector } from '../componentes/controles'
+import { copiaAtrasada, textoEstadoCopia, useHacerCopia } from '../componentes/CopiaSeguridad'
 import { useToast } from '../componentes/Toast'
-import { ajustes, useCatalogos } from '../datos/catalogos'
+import { abrirBD } from '../datos/bd'
+import { ajustes, MONEDAS_COMUNES, useCatalogos } from '../datos/catalogos'
+import { leerRespaldo, restaurarRespaldo, useEstadoCopia } from '../datos/respaldo'
+import type { MedioPago, Moneda } from '../datos/tipos'
+import { EnUso, mensajeDeError } from '../lib/errores'
 import { cantidadGastos } from '../lib/formato'
 import { volver } from '../lib/ruta'
 
@@ -43,10 +59,10 @@ function useAccion() {
   return { ocupado, ejecutar }
 }
 
-/** Para un 409 (tiene gastos), muestra el mensaje del servidor junto a la fila en vez de un toast. */
+/** Si tiene gastos, muestra el aviso junto a la fila en vez de un toast. */
 function avisoSiConflicto(mostrar: (texto: string) => void) {
   return (e: unknown) => {
-    if (e instanceof ErrorApi && e.status === 409) {
+    if (e instanceof EnUso) {
       mostrar(e.message)
       return true
     }
@@ -56,10 +72,6 @@ function avisoSiConflicto(mostrar: (texto: string) => void) {
 
 export function Ajustes() {
   const { estado, error, recargar } = useCatalogos()
-  // Al entrar se refrescan las cantidades de gastos (pudieron subirse gastos desde la última vez).
-  useEffect(() => {
-    void recargar()
-  }, [recargar])
   return (
     <main className="pantalla">
       <header className="encabezado">
@@ -80,6 +92,8 @@ export function Ajustes() {
       )}
       {estado === 'listo' && (
         <>
+          <h2 className="seccion-titulo">Copia de seguridad</h2>
+          <SeccionCopia />
           <h2 className="seccion-titulo">Medios de pago</h2>
           <SeccionMedios />
           <h2 className="seccion-titulo">Monedas</h2>
@@ -90,6 +104,98 @@ export function Ajustes() {
         </>
       )}
     </main>
+  )
+}
+
+// ---------------- Copia de seguridad ----------------
+
+function SeccionCopia() {
+  const toast = useToast()
+  const estado = useEstadoCopia()
+  const { hacer, ocupado, hoja } = useHacerCopia()
+  const archivoRef = useRef<HTMLInputElement>(null)
+  const [restaurar, setRestaurar] = useState<{ archivo: File; texto: string } | null>(null)
+  const [restaurando, setRestaurando] = useState(false)
+
+  async function alElegirArchivo(e: ChangeEvent<HTMLInputElement>) {
+    const archivo = e.target.files?.[0]
+    e.target.value = ''
+    if (!archivo) return
+    try {
+      const { contenido } = await leerRespaldo(archivo)
+      const actuales = await (await abrirBD()).count('gastos')
+      const de = new Date(contenido.creado).toLocaleString('es-BO', { dateStyle: 'medium', timeStyle: 'short' })
+      setRestaurar({
+        archivo,
+        texto:
+          `La copia es del ${de} y tiene ${cantidadGastos(contenido.gastos.length)}. ` +
+          `Reemplaza todo lo que hay ahora en este celular (${cantidadGastos(actuales)}). No se puede deshacer.`,
+      })
+    } catch (err) {
+      toast(mensajeDeError(err), 'error')
+    }
+  }
+
+  async function confirmarRestaurar() {
+    if (!restaurar) return
+    setRestaurando(true)
+    try {
+      const n = await restaurarRespaldo(restaurar.archivo)
+      toast(`Copia restaurada: ${cantidadGastos(n)}`)
+    } catch (err) {
+      toast(mensajeDeError(err), 'error')
+    } finally {
+      setRestaurando(false)
+      setRestaurar(null)
+    }
+  }
+
+  return (
+    <section className="tarjeta lista">
+      <div className="copia-texto">
+        <p>
+          Tus gastos y fotos se guardan <strong>solo en este celular</strong>. Haz una copia seguido y
+          guárdala fuera del teléfono (Drive, correo o WhatsApp). Si cambias o pierdes el celular, la
+          restauras aquí.
+        </p>
+        {estado && (
+          <p className={copiaAtrasada(estado) ? 'mensaje-error' : ''}>
+            {textoEstadoCopia(estado)}
+            {estado.ultima && ` (${new Date(estado.ultima).toLocaleDateString('es-BO')})`}
+          </p>
+        )}
+      </div>
+      <div className="copia-acciones">
+        <button type="button" className="boton-principal" onClick={() => void hacer()} disabled={ocupado}>
+          {ocupado ? <LoaderCircle size={20} className="girando" aria-hidden /> : <CloudUpload size={20} aria-hidden />}
+          {ocupado ? 'Preparando la copia…' : 'Hacer copia de seguridad'}
+        </button>
+        <button type="button" className="boton-secundario" onClick={() => archivoRef.current?.click()}>
+          <RotateCcw size={20} aria-hidden />
+          Restaurar una copia
+        </button>
+        <input
+          ref={archivoRef}
+          type="file"
+          accept=".zip,application/zip"
+          className="visualmente-oculto"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => void alElegirArchivo(e)}
+        />
+      </div>
+      {hoja}
+      {restaurar && (
+        <Confirmar
+          titulo="¿Restaurar esta copia?"
+          texto={restaurar.texto}
+          confirmar="Restaurar"
+          ocupado={restaurando}
+          onConfirmar={() => void confirmarRestaurar()}
+          onCancelar={() => setRestaurar(null)}
+        />
+      )}
+    </section>
   )
 }
 
@@ -426,24 +532,13 @@ function FormularioMoneda({
   onGuardar: (codigo: string, nombre: string | null) => Promise<void>
   onCancelar: () => void
 }) {
-  const [comunes, setComunes] = useState<MonedaComun[]>([])
   const [eleccion, setEleccion] = useState('')
   const [codigo, setCodigo] = useState('')
   const [nombre, setNombre] = useState('')
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
 
-  useEffect(() => {
-    let vigente = true
-    ajustes
-      .monedasComunes()
-      .then((lista) => vigente && setComunes(lista))
-      .catch(() => {}) // sin la lista igual se puede escribir otro código
-    return () => {
-      vigente = false
-    }
-  }, [])
-  const disponibles = comunes.filter((m) => !existentes.includes(m.codigo))
+  const disponibles = MONEDAS_COMUNES.filter((m) => !existentes.includes(m.codigo))
   const escribeOtro = eleccion === OTRO_CODIGO
 
   async function enviar(e: FormEvent) {

@@ -1,12 +1,12 @@
-import { CalendarRange, ChevronDown, ChevronUp, CloudUpload, Settings, WifiOff } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { mensajeDeError } from '../api/cliente'
-import type { MedioPago, Moneda } from '../api/tipos'
+import { CalendarRange, ChevronDown, ChevronUp, Settings } from 'lucide-react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Segmentado, Selector } from '../componentes/controles'
 import { Miniatura } from '../componentes/Miniatura'
+import { revisionActual, suscribirCambios } from '../datos/bd'
 import { useCatalogos } from '../datos/catalogos'
-import { leerGastosLocales, listarGastos, type GastoVista } from '../datos/gastos'
-import { useSincronizacion } from '../datos/useSincronizacion'
+import { listarGastos, type GastoVista } from '../datos/gastos'
+import type { MedioPago, Moneda } from '../datos/tipos'
+import { mensajeDeError } from '../lib/errores'
 import { fechaCorta, hoyISO } from '../lib/fechas'
 import { aCentavos, deCentavos, etiquetaMedio, formatearMonto } from '../lib/formato'
 import { ir } from '../lib/ruta'
@@ -20,44 +20,24 @@ interface Props {
 
 export function MisGastos({ filtro, onFiltro }: Props) {
   const { medios, monedas } = useCatalogos()
-  const { revision } = useSincronizacion()
+  // Cambia con cada guardado, eliminación o restauración: la lista se vuelve a leer.
+  const revision = useSyncExternalStore(suscribirCambios, revisionActual)
   const [gastos, setGastos] = useState<GastoVista[] | null>(null)
-  const [sinConexion, setSinConexion] = useState(false)
   const [error, setError] = useState('')
-  const [intento, setIntento] = useState(0)
   const [panelAbierto, setPanelAbierto] = useState(false)
 
   const claveConsulta = JSON.stringify(aFiltroGastos(filtro))
 
-  // Al cambiar el filtro: servidor (si hay señal) + lo del teléfono.
   useEffect(() => {
-    const control = new AbortController()
-    setError('')
-    listarGastos(JSON.parse(claveConsulta), control.signal)
-      .then((r) => {
-        setGastos(r.gastos)
-        setSinConexion(r.sinConexion)
-      })
-      .catch((e) => {
-        if (!control.signal.aborted) setError(mensajeDeError(e))
-      })
-    return () => control.abort()
-  }, [claveConsulta, intento])
-
-  // Cuando avanza la subida (o se guarda algo), se vuelve a leer lo del teléfono:
-  // así se van apagando las nubes. Si estaba sin conexión, se reintenta con el servidor.
-  useEffect(() => {
-    if (revision === 0) return
-    if (sinConexion) {
-      setIntento((n) => n + 1)
-      return
-    }
     let vigente = true
-    void leerGastosLocales(JSON.parse(claveConsulta)).then((g) => vigente && setGastos(g))
+    setError('')
+    listarGastos(JSON.parse(claveConsulta))
+      .then((g) => vigente && setGastos(g))
+      .catch((e) => vigente && setError(mensajeDeError(e)))
     return () => {
       vigente = false
     }
-  }, [revision]) // solo reacciona a la revisión: el filtro ya lo maneja el efecto anterior
+  }, [claveConsulta, revision])
 
   const medioPorId = useMemo(() => new Map(medios.map((m) => [m.id, m])), [medios])
   const monedaPorCodigo = useMemo(() => new Map(monedas.map((m) => [m.codigo, m])), [monedas])
@@ -123,21 +103,7 @@ export function MisGastos({ filtro, onFiltro }: Props) {
         />
       </section>
 
-      {error && (
-        <div className="tarjeta centrado" style={{ minHeight: 0 }}>
-          <p>{error}</p>
-          <button type="button" className="boton-secundario" onClick={() => setIntento((n) => n + 1)}>
-            Reintentar
-          </button>
-        </div>
-      )}
-
-      {!error && sinConexion && (
-        <p className="aviso" role="status">
-          <WifiOff size={18} aria-hidden />
-          Sin conexión. Se muestran los gastos guardados en este teléfono.
-        </p>
-      )}
+      {error && <p className="tarjeta vacio">{error}</p>}
 
       {!error && gastos === null && <p className="vacio">Cargando…</p>}
 
@@ -168,25 +134,15 @@ function FilaGasto({ gasto, medio, simbolo }: { gasto: GastoVista; medio?: Medio
       <Miniatura key={gasto.actualizado_en} gasto={gasto} />
       <span className="gasto-texto">
         <span className={`gasto-nota ${gasto.nota ? '' : 'sin-nota'}`}>{gasto.nota || 'Sin nota'}</span>
-        {gasto.error ? (
-          <span className="gasto-detalle error">No se pudo subir · toca para corregir</span>
-        ) : (
-          <span className="gasto-detalle">
-            {fechaCorta(gasto.fecha)} · {nombreMedio}
-          </span>
-        )}
+        <span className="gasto-detalle">
+          {fechaCorta(gasto.fecha)} · {nombreMedio}
+        </span>
       </span>
       <span className="gasto-lado">
         <span className="gasto-monto">
           {simbolo} {formatearMonto(gasto.monto)}
         </span>
         <span className="etiquetas-gasto">
-          {gasto.pendiente && (
-            <span className="nube-pendiente" title="Pendiente de subir">
-              <CloudUpload size={14} aria-hidden />
-              <span className="visualmente-oculto">Pendiente de subir</span>
-            </span>
-          )}
           <span className={`etiqueta-tipo ${gasto.es_oficina ? 'oficina' : 'personal'}`}>
             {gasto.es_oficina ? 'Oficina' : 'Personal'}
           </span>
