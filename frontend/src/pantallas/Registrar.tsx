@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { RecordatorioCopia } from '../componentes/CopiaSeguridad'
+import { BotonCreditos } from '../componentes/Creditos'
 import { useToast } from '../componentes/Toast'
 import { useCatalogos } from '../datos/catalogos'
 import { guardarGasto } from '../datos/gastos'
@@ -15,6 +16,7 @@ export function Registrar() {
     <main className="pantalla">
       <header className="encabezado">
         <h1>Nuevo gasto</h1>
+        <BotonCreditos />
       </header>
 
       <RecordatorioCopia />

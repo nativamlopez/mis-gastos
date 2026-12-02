@@ -17,7 +17,18 @@ const COLUMNAS: [string, number][] = [
 const FORMATO_MONTO = '#,##0.00'
 const TEAL = 'FF0F766E'
 
-export async function prepararExport(filtro: FiltroGastos): Promise<File> {
+export interface Exportacion {
+  zip: File // Excel + fotos
+  csv: File // solo la planilla, para compartir donde el navegador no acepta ZIP
+}
+
+/** CSV para Excel en español: separado por ; con coma decimal y marca UTF-8 (acentos). */
+function aCSV(filas: (string | null)[][]): string {
+  const celda = (v: string | null) => `"${(v ?? '').replace(/"/g, '""')}"`
+  return '\uFEFF' + filas.map((f) => f.map(celda).join(';')).join('\r\n') + '\r\n'
+}
+
+export async function prepararExport(filtro: FiltroGastos): Promise<Exportacion> {
   const [{ default: ExcelJS }, { zipSync }] = await Promise.all([import('exceljs'), import('fflate')])
   const [gastos, { medios, monedas }] = await Promise.all([gastosParaExportar(filtro), leerCatalogos()])
   const medioPorId = new Map(medios.map((m) => [m.id, m]))
@@ -33,6 +44,7 @@ export async function prepararExport(filtro: FiltroGastos): Promise<File> {
     celda.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TEAL } }
   })
 
+  const filasCSV: (string | null)[][] = [COLUMNAS.slice(0, 7).map(([titulo]) => titulo)]
   for (const g of gastos) {
     const medio = g.medio_pago_id ? medioPorId.get(g.medio_pago_id) : undefined
     const [a, m, d] = g.fecha.split('-').map(Number)
@@ -45,6 +57,15 @@ export async function prepararExport(filtro: FiltroGastos): Promise<File> {
       Number(g.monto),
       g.es_oficina ? 'Sí' : 'No',
       null,
+    ])
+    filasCSV.push([
+      `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${a}`,
+      g.nota,
+      g.medio_pago_id === null ? 'Otro' : (medio?.nombre ?? '—'),
+      medio?.ultimos4 ?? null,
+      simbolo.get(g.moneda_codigo) ?? g.moneda_codigo,
+      g.monto.replace('.', ','),
+      g.es_oficina ? 'Sí' : 'No',
     ])
     fila.getCell(1).numFmt = 'dd/mm/yyyy'
     fila.getCell(6).numFmt = FORMATO_MONTO
@@ -94,5 +115,8 @@ export async function prepararExport(filtro: FiltroGastos): Promise<File> {
 
   archivos[`${base}.xlsx`] = [new Uint8Array(await libro.xlsx.writeBuffer()), { level: 6 }]
   const zip = zipSync(archivos)
-  return new File([zip], `${base}.zip`, { type: 'application/zip' })
+  return {
+    zip: new File([zip], `${base}.zip`, { type: 'application/zip' }),
+    csv: new File([aCSV(filasCSV)], `${base}.csv`, { type: 'text/csv' }),
+  }
 }

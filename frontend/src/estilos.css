@@ -1326,6 +1326,34 @@ dialog.hoja::backdrop {
   gap: 6px;
 }
 
+.hoja .ayuda {
+  margin-bottom: 16px;
+}
+
+.creditos {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  color: var(--texto-2);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.creditos img {
+  width: 200px;
+  height: auto;
+}
+
+.creditos-sitio {
+  color: var(--principal);
+  font-weight: 600;
+}
+
 .pasos-instalar {
   list-style: none;
   margin: 4px 0 20px;

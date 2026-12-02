@@ -1,30 +1,22 @@
-// Entregar un archivo generado en el celular (Excel o copia de seguridad):
-// en el celular se comparte con la Web Share API; si no se puede, se descarga.
+// Compartir o descargar un archivo generado en el celular (Excel o copia de seguridad).
+//
+// Cada navegador decide qué archivos deja compartir desde una página web: Chrome no acepta
+// ZIP ni XLSX (sí CSV). Por eso siempre se pregunta antes con canShare().
 
-export type Entrega = 'compartido' | 'descargado' | 'cancelado' | 'necesita-toque'
+export type Compartido = 'compartido' | 'cancelado' | 'fallo'
 
 export function puedeCompartir(archivo: File): boolean {
-  return (
-    window.matchMedia('(pointer: coarse)').matches &&
-    typeof navigator.canShare === 'function' &&
-    navigator.canShare({ files: [archivo] })
-  )
+  return typeof navigator.canShare === 'function' && navigator.canShare({ files: [archivo] })
 }
 
-export async function entregar(archivo: File): Promise<Entrega> {
-  if (puedeCompartir(archivo)) {
-    try {
-      await navigator.share({ files: [archivo], title: archivo.name })
-      return 'compartido'
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return 'cancelado' // cerró el menú
-      // Safari pide que compartir salga de un toque reciente; preparar el archivo tomó tiempo.
-      if (e instanceof DOMException && e.name === 'NotAllowedError') return 'necesita-toque'
-      // cualquier otro problema: se descarga
-    }
+/** Abre el menú de compartir. Debe llamarse directamente desde un toque. */
+export async function compartir(archivo: File): Promise<Compartido> {
+  try {
+    await navigator.share({ files: [archivo], title: archivo.name })
+    return 'compartido'
+  } catch (e) {
+    return e instanceof DOMException && e.name === 'AbortError' ? 'cancelado' : 'fallo'
   }
-  descargar(archivo)
-  return 'descargado'
 }
 
 export function descargar(archivo: File) {

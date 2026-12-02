@@ -42,7 +42,8 @@ filtros activos:
   autofiltro y, al final, totales por moneda separados en oficina y personal.
 - `fotos/`: las fotos del período. Los vínculos funcionan al descomprimir el ZIP.
 
-En el celular se comparte (Web Share API); si el navegador no lo permite, se descarga.
+Al terminar aparece una hoja con **Compartir** y **Descargar**. Chrome no permite compartir
+ZIP desde una página web: ahí se descarga el ZIP o se comparte solo la planilla en CSV (sin fotos).
 
 ---
 

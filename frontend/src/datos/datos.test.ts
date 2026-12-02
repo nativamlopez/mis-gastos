@@ -158,7 +158,13 @@ describe('exportar a Excel (en el celular)', () => {
     await guardarGasto('bbbbbbbb-2', datos({ fecha: '2026-11-01', monto: '120.00', moneda_codigo: 'USD', es_oficina: false }))
     await guardarGasto('cccccccc-3', datos({ fecha: '2026-11-03', monto: '45.50', medio_pago_id: null, nota: 'Pagó el cliente' }))
 
-    const archivo = await prepararExport(noviembre)
+    const { zip: archivo, csv } = await prepararExport(noviembre)
+    expect(csv.name).toBe('gastos_2026-11-01_2026-11-30.csv')
+    expect((await csv.text()).replace('\uFEFF', '').split('\r\n').slice(0, 3)).toEqual([
+      '"Fecha";"Nota";"Medio de pago";"Últimos 4";"Moneda";"Monto";"Oficina"',
+      '"01/11/2026";"Taxi";"Efectivo";"0451";"USD";"120,00";"No"',
+      '"02/11/2026";"Taxi";"Efectivo";"0451";"Bs";"480,00";"Sí"',
+    ])
     expect(archivo.name).toBe('gastos_2026-11-01_2026-11-30.zip')
     const zip = unzipSync(new Uint8Array(await archivo.arrayBuffer()))
     expect(Object.keys(zip).sort()).toEqual(['fotos/2026-11-02_aaaaaaaa.jpg', 'gastos_2026-11-01_2026-11-30.xlsx'])

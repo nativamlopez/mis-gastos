@@ -1,30 +1,20 @@
-import { CloudUpload, Download, LoaderCircle, Share2, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { CloudUpload, LoaderCircle, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { descargar, entregar, tamanoLegible } from '../datos/archivos'
 import { crearRespaldo, marcarCopiaHecha, useEstadoCopia, type EstadoCopia } from '../datos/respaldo'
 import { mensajeDeError } from '../lib/errores'
-import { Hoja } from './Confirmar'
+import { HojaArchivo } from './HojaArchivo'
 import { useToast } from './Toast'
 
-/** Arma la copia y la comparte (celular) o la descarga. Marca la copia como hecha. */
+/** Arma la copia y abre la hoja para compartirla o descargarla. Ahí recién cuenta como hecha. */
 export function useHacerCopia(): { hacer: () => Promise<void>; ocupado: boolean; hoja: ReactNode } {
   const toast = useToast()
   const [ocupado, setOcupado] = useState(false)
   const [listo, setListo] = useState<File | null>(null)
 
-  async function terminar(entregado: boolean) {
-    if (!entregado) return
-    await marcarCopiaHecha()
-    toast('Copia de seguridad lista')
-  }
-
   async function hacer() {
     setOcupado(true)
     try {
-      const archivo = await crearRespaldo()
-      const resultado = await entregar(archivo)
-      if (resultado === 'necesita-toque') setListo(archivo)
-      else await terminar(resultado !== 'cancelado')
+      setListo(await crearRespaldo())
     } catch (e) {
       toast(mensajeDeError(e), 'error')
     } finally {
@@ -33,39 +23,12 @@ export function useHacerCopia(): { hacer: () => Promise<void>; ocupado: boolean;
   }
 
   const hoja = listo && (
-    <Hoja
+    <HojaArchivo
       titulo="La copia está lista"
-      texto={`${listo.name} · ${tamanoLegible(listo.size)}. Guárdala fuera del celular: Drive, correo o WhatsApp.`}
+      texto="Guárdala fuera del celular: Drive, correo o WhatsApp."
+      archivo={listo}
+      onEntregado={() => void marcarCopiaHecha()}
       onCerrar={() => setListo(null)}
-      acciones={
-        <>
-          <button
-            type="button"
-            className="boton-secundario"
-            onClick={() => {
-              descargar(listo)
-              setListo(null)
-              void terminar(true)
-            }}
-          >
-            <Download size={20} aria-hidden />
-            Descargar
-          </button>
-          <button
-            type="button"
-            className="boton-principal"
-            autoFocus
-            onClick={() => {
-              const archivo = listo
-              setListo(null)
-              void entregar(archivo).then((r) => terminar(r === 'compartido' || r === 'descargado'))
-            }}
-          >
-            <Share2 size={20} aria-hidden />
-            Guardar o compartir
-          </button>
-        </>
-      }
     />
   )
 
